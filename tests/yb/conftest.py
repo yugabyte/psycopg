@@ -769,6 +769,10 @@ def rpcz():
     return rpcz_count
 
 
+# How long assert_balanced re-reads /rpcz before it reports a mismatch.
+RPCZ_SETTLE_WAIT_S = 10.0
+
+
 @pytest.fixture
 def assert_balanced(rpcz):
     """Cross-check driver-side and server-side per-host load — EXACT.
@@ -808,18 +812,13 @@ def assert_balanced(rpcz):
             pass
         return sync_host, async_host
 
-    def _check(uuid, expected_per_host):
+    def _server_problems(uuid, expected_per_host):
         registry = ClusterRegistry.instance()
         state = registry._clusters.get(uuid)
         sync_host, async_host = _control_hosts(state) if state is not None else (None, None)
 
         problems = []
         for host, want in expected_per_host.items():
-            got_driver = registry.get_load(uuid, host)
-            if got_driver != want:
-                problems.append(
-                    f"{host}: driver counter is {got_driver}, expected exactly {want}"
-                )
             extra = (1 if host == sync_host else 0) + (1 if host == async_host else 0)
             expected_server = want + extra
             try:
@@ -836,6 +835,29 @@ def assert_balanced(rpcz):
                     f"{host}: /rpcz reports {got_server}, expected exactly "
                     f"{expected_server}{detail}"
                 )
+        return problems
+
+    def _check(uuid, expected_per_host):
+        registry = ClusterRegistry.instance()
+        problems = []
+        for host, want in expected_per_host.items():
+            got_driver = registry.get_load(uuid, host)
+            if got_driver != want:
+                problems.append(
+                    f"{host}: driver counter is {got_driver}, expected exactly {want}"
+                )
+
+        # /rpcz lists a closed backend until the server reaps it, so a
+        # connection the test (or the driver's topology refresh) just closed
+        # can still be counted. Re-read until it matches or the wait runs out;
+        # the expected counts stay exact.
+        deadline = time.monotonic() + RPCZ_SETTLE_WAIT_S
+        while True:
+            server_problems = _server_problems(uuid, expected_per_host)
+            if not server_problems or time.monotonic() >= deadline:
+                break
+            time.sleep(0.3)
+        problems += server_problems
         if problems:
             raise AssertionError("\n  ".join(["balance mismatch:"] + problems))
 
