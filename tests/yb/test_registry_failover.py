@@ -105,6 +105,19 @@ def test_can_transition_initial_true(fake_state):
     assert group.can_transition_primary(time.monotonic()) is True
 
 
+
+def test_can_transition_initial_true_soon_after_boot(fake_state):
+    """time.monotonic() starts near zero at boot. A fresh group must still be
+    allowed to transition when the host has been up for less than the
+    cool-down."""
+    p = fake_state(("p1", "aws", "us-west", "us-west-1a", "primary"))
+    s = fake_state(("s1", "aws", "us-east", "us-east-1a", "primary"), uuid="sec")
+    group = FailoverGroup(
+        primary=p, secondary=s, lock=threading.Lock(),
+        primary_status=HealthResult.HEALTHY, secondary_status=HealthResult.HEALTHY, cooldown_s=999,
+    )
+    assert group.can_transition_primary(5.0) is True
+    assert group.can_transition_secondary(5.0) is True
 def test_can_transition_honours_cooldown(fake_state):
     p = fake_state(("p1", "aws", "us-west", "us-west-1a", "primary"))
     s = fake_state(("s1", "aws", "us-east", "us-east-1a", "primary"), uuid="sec")

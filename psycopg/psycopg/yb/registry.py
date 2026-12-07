@@ -1013,11 +1013,25 @@ class FailoverGroup:
         """Return True iff the cool-down window has elapsed since the last
         primary transition. ``primary_last_transition_time = 0.0`` at
         construction → always True on first call."""
-        return (now - self.primary_last_transition_time) >= self.cooldown_s
+        return _cooldown_elapsed(
+            now, self.primary_last_transition_time, self.cooldown_s
+        )
 
     def can_transition_secondary(self, now: float) -> bool:
         """Symmetric with :meth:`can_transition_primary` for secondary."""
-        return (now - self.secondary_last_transition_time) >= self.cooldown_s
+        return _cooldown_elapsed(
+            now, self.secondary_last_transition_time, self.cooldown_s
+        )
+
+
+def _cooldown_elapsed(now: float, last: float, window_s: float) -> bool:
+    """Return True iff ``window_s`` has passed since ``last``.
+
+    ``last == 0.0`` means "never happened", so the answer is True.
+    ``time.monotonic()`` counts from boot on Linux, so on a host that has been
+    up for less than ``window_s``, ``now - 0.0`` is still inside the window.
+    """
+    return last == 0.0 or (now - last) >= window_s
 
 
 class ClusterRegistry:
@@ -2213,7 +2227,9 @@ class ClusterRegistry:
         """
         now = time.monotonic()
         with state.lock:
-            if not state.force_refresh and (now - state.last_refresh) < interval_s:
+            if not state.force_refresh and not _cooldown_elapsed(
+                now, state.last_refresh, interval_s
+            ):
                 return False
             state.last_refresh = now
             state.force_refresh = False

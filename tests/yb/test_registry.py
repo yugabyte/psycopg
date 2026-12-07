@@ -493,6 +493,19 @@ def test_claim_refresh_slot_single_winner(fresh_registry):
     assert wins == 1
 
 
+
+def test_claim_refresh_slot_never_refreshed_soon_after_boot(fresh_registry, monkeypatch):
+    """time.monotonic() starts near zero at boot. A state that was never
+    refreshed (last_refresh == 0.0) must win the slot even when the host has
+    been up for less than the interval."""
+    import psycopg.yb.registry as registry_mod
+
+    state = _install_state(fresh_registry, ["h1"])
+    state.last_refresh = 0.0
+    state.force_refresh = False
+    monkeypatch.setattr(registry_mod.time, "monotonic", lambda: 5.0)
+    assert fresh_registry._claim_refresh_slot(state, interval_s=300) is True
+    assert fresh_registry._claim_refresh_slot(state, interval_s=300) is False
 def test_drop_control_sync_clears_and_flags_force_refresh(fresh_registry):
     state = _state_with_bootstrap(fresh_registry, ["h1", "h2"])
     state.control_sync = _FakeConn("h1")
